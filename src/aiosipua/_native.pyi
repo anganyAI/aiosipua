@@ -26,3 +26,27 @@ def parse_auth(s: str) -> tuple[str, _Pairs]: ...
 def stringify_auth(scheme: str, params: _Pairs, credentials: bool) -> str: ...
 def pretty(name: str) -> str: ...
 def bracket(host: str) -> str: ...
+
+_Net = tuple[str, str, str]
+_Origin = tuple[str, str, str, _Net]
+_Bandwidths = list[tuple[str, int]]
+_Attrs = list[tuple[str, list[str]]]
+_Codec = tuple[int, str, int, int | None, str | None]
+_Media = tuple[str, int, str, list[str], _Net | None, _Bandwidths, _Attrs, list[_Codec]]
+_Sdp = tuple[int, _Origin, str, _Net | None, _Bandwidths, tuple[int, int], _Attrs, list[_Media]]
+_Audio = tuple[int, list[int], int, int]
+_Video = tuple[int, list[str]]
+
+def parse_sdp(text: str) -> _Sdp: ...
+def serialize_sdp(s: _Sdp) -> str: ...
+def build_sdp(
+    address: str, session_id: str, port: int, encoding: _Codec, audio: tuple[int, int] | None
+) -> _Sdp: ...
+def negotiate_sdp(
+    offer: _Sdp,
+    address: str,
+    session_id: str,
+    name: str,
+    audio: _Audio | None,
+    video: _Video | None,
+) -> tuple[_Sdp, int | None, int | None]: ...

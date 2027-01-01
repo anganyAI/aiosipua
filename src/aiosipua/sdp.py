@@ -4,16 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-# --- Well-known static payload types (RFC 3551) ---
-
-_WELL_KNOWN_CODECS: dict[int, tuple[str, int, int | None]] = {
-    0: ("PCMU", 8000, 1),
-    3: ("GSM", 8000, 1),
-    4: ("G723", 8000, 1),
-    8: ("PCMA", 8000, 1),
-    9: ("G722", 8000, 1),
-    18: ("G729", 8000, 1),
-}
+from . import _native
 
 # --- Dataclasses ---
 
@@ -143,121 +134,72 @@ class SdpMessage:
         return (conn.address, video.port)
 
 
-# --- Parsing ---
+def _net(c: ConnectionData | None) -> _native._Net | None:
+    return (c.net_type, c.addr_type, c.address) if c else None
 
 
-def _parse_origin(value: str) -> Origin:
-    parts = value.split()
-    if len(parts) >= 6:
-        return Origin(
-            username=parts[0],
-            session_id=parts[1],
-            session_version=parts[2],
-            net_type=parts[3],
-            addr_type=parts[4],
-            address=parts[5],
-        )
-    return Origin()
+def _bandwidths(items: list[Bandwidth]) -> _native._Bandwidths:
+    return [(b.bwtype, b.bandwidth) for b in items]
 
 
-def _parse_connection(value: str) -> ConnectionData:
-    parts = value.split()
-    if len(parts) >= 3:
-        return ConnectionData(net_type=parts[0], addr_type=parts[1], address=parts[2])
-    return ConnectionData()
-
-
-def _parse_bandwidth(value: str) -> Bandwidth:
-    if ":" in value:
-        bwtype, _, bw_str = value.partition(":")
-        return Bandwidth(bwtype=bwtype, bandwidth=int(bw_str))
-    return Bandwidth()
-
-
-def _parse_timing(value: str) -> TimingField:
-    parts = value.split()
-    if len(parts) >= 2:
-        return TimingField(start_time=int(parts[0]), stop_time=int(parts[1]))
-    return TimingField()
-
-
-def _parse_media_line(value: str) -> MediaDescription:
-    parts = value.split()
-    if len(parts) >= 4:
-        return MediaDescription(
-            media=parts[0],
-            port=int(parts[1]),
-            proto=parts[2],
-            formats=parts[3:],
-        )
-    if len(parts) >= 3:
-        return MediaDescription(media=parts[0], port=int(parts[1]), proto=parts[2])
-    return MediaDescription()
-
-
-def _extract_codecs(media: MediaDescription) -> list[Codec]:
-    """Extract codec information from rtpmap/fmtp attributes and well-known types."""
-    rtpmaps: dict[int, Codec] = {}
-
-    # Parse a=rtpmap lines
-    for val in media.attributes.get("rtpmap", []):
-        # "96 opus/48000/2" or "0 PCMU/8000"
-        space_idx = val.find(" ")
-        if space_idx == -1:
-            continue
-        pt = int(val[:space_idx])
-        encoding_part = val[space_idx + 1 :]
-        parts = encoding_part.split("/")
-        codec = Codec(payload_type=pt, encoding_name=parts[0])
-        if len(parts) >= 2:
-            codec.clock_rate = int(parts[1])
-        if len(parts) >= 3:
-            codec.channels = int(parts[2])
-        rtpmaps[pt] = codec
-
-    # Parse a=fmtp lines
-    for val in media.attributes.get("fmtp", []):
-        space_idx = val.find(" ")
-        if space_idx == -1:
-            continue
-        pt = int(val[:space_idx])
-        fmtp_str = val[space_idx + 1 :]
-        if pt in rtpmaps:
-            rtpmaps[pt].fmtp = fmtp_str
-
-    # Build ordered codec list matching format order
-    codecs: list[Codec] = []
-    for fmt in media.formats:
-        try:
-            pt = int(fmt)
-        except ValueError:
-            continue
-        if pt in rtpmaps:
-            codecs.append(rtpmaps[pt])
-        elif pt in _WELL_KNOWN_CODECS:
-            name, rate, channels = _WELL_KNOWN_CODECS[pt]
-            codecs.append(
-                Codec(
-                    payload_type=pt,
-                    encoding_name=name,
-                    clock_rate=rate,
-                    channels=channels,
-                )
+def _fields(s: SdpMessage) -> _native._Sdp:
+    o = s.origin
+    media: list[_native._Media] = []
+    for m in s.media:
+        codecs = [
+            (c.payload_type, c.encoding_name, c.clock_rate, c.channels, c.fmtp) for c in m.codecs
+        ]
+        media.append(
+            (
+                m.media,
+                m.port,
+                m.proto,
+                m.formats,
+                _net(m.connection),
+                _bandwidths(m.bandwidths),
+                list(m.attributes.items()),
+                codecs,
             )
-        else:
-            codecs.append(Codec(payload_type=pt))
+        )
+    return (
+        s.version,
+        (o.username, o.session_id, o.session_version, (o.net_type, o.addr_type, o.address)),
+        s.session_name,
+        _net(s.connection),
+        _bandwidths(s.bandwidths),
+        (s.timing.start_time, s.timing.stop_time),
+        list(s.attributes.items()),
+        media,
+    )
 
-    return codecs
 
-
-def _add_attribute(attrs: dict[str, list[str]], line: str) -> None:
-    """Parse an ``a=`` line and add to an attribute dict."""
-    if ":" in line:
-        key, _, val = line.partition(":")
-        attrs.setdefault(key, []).append(val)
-    else:
-        # Flag attribute
-        attrs.setdefault(line, [])
+def _message(fields: _native._Sdp) -> SdpMessage:
+    version, (user, sid, revision, network), name, conn, bandwidths, timing, attributes, tracks = (
+        fields
+    )
+    media = [
+        MediaDescription(
+            kind,
+            port,
+            proto,
+            formats,
+            ConnectionData(*addr) if addr else None,
+            [Bandwidth(*b) for b in bw],
+            dict(attrs),
+            [Codec(*c) for c in codecs],
+        )
+        for kind, port, proto, formats, addr, bw, attrs, codecs in tracks
+    ]
+    return SdpMessage(
+        version,
+        Origin(user, sid, revision, *network),
+        name,
+        ConnectionData(*conn) if conn else None,
+        [Bandwidth(*b) for b in bandwidths],
+        TimingField(*timing),
+        dict(attributes),
+        media,
+    )
 
 
 def parse_sdp(data: str) -> SdpMessage:
@@ -269,55 +211,7 @@ def parse_sdp(data: str) -> SdpMessage:
     """
     if isinstance(data, bytes | bytearray):
         raise TypeError("parse_sdp expects text — pass message.text, not message.body")
-    sdp = SdpMessage()
-    current_media: MediaDescription | None = None
-
-    for line in data.splitlines():
-        line = line.strip()
-        if len(line) < 2 or line[1] != "=":
-            continue
-
-        field_type = line[0]
-        value = line[2:]
-
-        if field_type == "m":
-            # Start a new media section
-            if current_media is not None:
-                current_media.codecs = _extract_codecs(current_media)
-                sdp.media.append(current_media)
-            current_media = _parse_media_line(value)
-        elif current_media is not None:
-            # Media-level field
-            if field_type == "c":
-                current_media.connection = _parse_connection(value)
-            elif field_type == "b":
-                current_media.bandwidths.append(_parse_bandwidth(value))
-            elif field_type == "a":
-                _add_attribute(current_media.attributes, value)
-        else:
-            # Session-level field
-            if field_type == "v":
-                sdp.version = int(value)
-            elif field_type == "o":
-                sdp.origin = _parse_origin(value)
-            elif field_type == "s":
-                # RFC 4566 §5.3: a blank session name is spelled " "
-                sdp.session_name = value if value else " "
-            elif field_type == "c":
-                sdp.connection = _parse_connection(value)
-            elif field_type == "b":
-                sdp.bandwidths.append(_parse_bandwidth(value))
-            elif field_type == "t":
-                sdp.timing = _parse_timing(value)
-            elif field_type == "a":
-                _add_attribute(sdp.attributes, value)
-
-    # Finalize last media section
-    if current_media is not None:
-        current_media.codecs = _extract_codecs(current_media)
-        sdp.media.append(current_media)
-
-    return sdp
+    return _message(_native.parse_sdp(data))
 
 
 # --- Serialization ---
@@ -325,60 +219,7 @@ def parse_sdp(data: str) -> SdpMessage:
 
 def serialize_sdp(sdp: SdpMessage) -> str:
     """Serialize an :class:`SdpMessage` to an SDP body string."""
-    lines: list[str] = []
-
-    # v=
-    lines.append(f"v={sdp.version}")
-
-    # o=
-    o = sdp.origin
-    lines.append(
-        f"o={o.username} {o.session_id} {o.session_version} {o.net_type} {o.addr_type} {o.address}"
-    )
-
-    # s=
-    lines.append(f"s={sdp.session_name}")
-
-    # c= (session-level)
-    if sdp.connection:
-        c = sdp.connection
-        lines.append(f"c={c.net_type} {c.addr_type} {c.address}")
-
-    # b= (session-level)
-    for bw in sdp.bandwidths:
-        lines.append(f"b={bw.bwtype}:{bw.bandwidth}")
-
-    # t=
-    lines.append(f"t={sdp.timing.start_time} {sdp.timing.stop_time}")
-
-    # a= (session-level)
-    for key, values in sdp.attributes.items():
-        if values:
-            for val in values:
-                lines.append(f"a={key}:{val}")
-        else:
-            lines.append(f"a={key}")
-
-    # Media sections
-    for m in sdp.media:
-        fmt_str = " ".join(m.formats)
-        lines.append(f"m={m.media} {m.port} {m.proto} {fmt_str}")
-
-        if m.connection:
-            c = m.connection
-            lines.append(f"c={c.net_type} {c.addr_type} {c.address}")
-
-        for bw in m.bandwidths:
-            lines.append(f"b={bw.bwtype}:{bw.bandwidth}")
-
-        for key, values in m.attributes.items():
-            if values:
-                for val in values:
-                    lines.append(f"a={key}:{val}")
-            else:
-                lines.append(f"a={key}")
-
-    return "\r\n".join(lines) + "\r\n"
+    return _native.serialize_sdp(_fields(sdp))
 
 
 from .sdp_negotiate import (  # noqa: E402  (facade re-export)

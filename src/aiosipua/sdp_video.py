@@ -3,17 +3,10 @@
 from __future__ import annotations
 
 import logging
-import time
 
-from .sdp import Codec, MediaDescription, SdpMessage, _extract_codecs
-from .sdp_negotiate import (
-    _DIRECTION_ANSWER,
-    SdpNegotiationError,
-    _build_sdp_envelope,
-    _first_media_index,
-    _mirror_offer_media,
-    negotiate_sdp,
-)
+from . import _native
+from .sdp import SdpMessage, _message
+from .sdp_negotiate import _id, _negotiate
 
 logger = logging.getLogger(__name__)
 
@@ -46,60 +39,16 @@ def negotiate_video_sdp(
     Raises:
         SdpNegotiationError: If no video media or no matching codec.
     """
-    if supported_video_codecs is None:
-        supported_video_codecs = ["H264"]
-
-    if session_id is None:
-        session_id = str(int(time.time()))
-
-    video_idx = _first_media_index(offer, "video")
-    if video_idx is None:
-        raise SdpNegotiationError("Offer contains no video media")
-    offer_video = offer.media[video_idx]
-
-    # Codec selection: first offered video codec we support
-    supported_set = {c.upper() for c in supported_video_codecs}
-    chosen: Codec | None = None
-    for codec in offer_video.codecs:
-        if codec.encoding_name.upper() in supported_set:
-            chosen = codec
-            break
-
-    if chosen is None:
-        offered = [c.encoding_name or str(c.payload_type) for c in offer_video.codecs]
-        raise SdpNegotiationError(
-            f"No matching video codec. Offered: {offered}, supported: {supported_video_codecs}"
-        )
-
-    # Direction mapping
-    answer_direction = _DIRECTION_ANSWER.get(offer_video.direction, "sendrecv")
-
-    # Build answer media
-    formats = [str(chosen.payload_type)]
-    attrs: dict[str, list[str]] = {}
-
-    codec_rate = chosen.clock_rate or 90000
-    attrs["rtpmap"] = [f"{chosen.payload_type} {chosen.encoding_name}/{codec_rate}"]
-
-    if chosen.fmtp:
-        attrs["fmtp"] = [f"{chosen.payload_type} {chosen.fmtp}"]
-
-    attrs.setdefault(answer_direction, [])
-
-    answer_media = MediaDescription(
-        media="video",
-        port=video_rtp_port,
-        proto=offer_video.proto,
-        formats=formats,
-        attributes=attrs,
+    answer, _, pt = _negotiate(
+        offer,
+        advertised_ip or local_ip,
+        session_id,
+        session_name,
+        None,
+        (video_rtp_port, ["H264"] if supported_video_codecs is None else supported_video_codecs),
     )
-    answer_media.codecs = _extract_codecs(answer_media)
-
-    answer = _build_sdp_envelope(
-        local_ip, session_id, session_name, [answer_media], advertised_ip=advertised_ip
-    )
-    answer.media = _mirror_offer_media(offer, {video_idx: answer_media})
-    return answer, chosen.payload_type
+    assert pt is not None
+    return answer, pt
 
 
 def negotiate_av_sdp(
@@ -138,44 +87,23 @@ def negotiate_av_sdp(
     Raises:
         SdpNegotiationError: If no audio media or no matching audio codec.
     """
-    if session_id is None:
-        session_id = str(int(time.time()))
-
-    # Negotiate audio (required)
-    audio_answer, audio_pt = negotiate_sdp(
-        offer=offer,
-        local_ip=local_ip,
-        rtp_port=audio_rtp_port,
-        supported_codecs=supported_codecs,
-        dtmf_payload_type=dtmf_payload_type,
-        ptime=ptime,
-        session_id=session_id,
-        session_name=session_name,
-        advertised_ip=advertised_ip,
+    answer, pt, video_pt = _negotiate(
+        offer,
+        advertised_ip or local_ip,
+        session_id,
+        session_name,
+        (
+            audio_rtp_port,
+            [0, 8] if supported_codecs is None else supported_codecs,
+            dtmf_payload_type,
+            ptime,
+        ),
+        (video_rtp_port, ["H264"] if supported_video_codecs is None else supported_video_codecs),
     )
-
-    # Try video (optional)
-    video_pt: int | None = None
-    if offer.video is not None:
-        try:
-            video_answer, video_pt = negotiate_video_sdp(
-                offer=offer,
-                local_ip=local_ip,
-                video_rtp_port=video_rtp_port,
-                supported_video_codecs=supported_video_codecs,
-                session_id=session_id,
-                session_name=session_name,
-                advertised_ip=advertised_ip,
-            )
-            # Both answers mirror the offer's m-line order (RFC 3264 §6):
-            # swap the rejected video stub for the negotiated video m-line.
-            video_idx = _first_media_index(offer, "video")
-            if video_idx is not None:
-                audio_answer.media[video_idx] = video_answer.media[video_idx]
-        except SdpNegotiationError:
-            logger.debug("Video negotiation failed, answering with audio only")
-
-    return audio_answer, audio_pt, video_pt
+    assert pt is not None
+    if video_pt is None and offer.video is not None:
+        logger.debug("Video negotiation failed, answering with audio only")
+    return answer, pt, video_pt
 
 
 def build_video_sdp(
@@ -201,23 +129,12 @@ def build_video_sdp(
         advertised_ip: If set, overrides *local_ip* in SDP ``c=``/``o=``
             lines for NAT traversal.
     """
-    if session_id is None:
-        session_id = str(int(time.time()))
-
-    formats = [str(payload_type)]
-    attrs: dict[str, list[str]] = {}
-    attrs["rtpmap"] = [f"{payload_type} {codec_name}/{clock_rate}"]
-    if fmtp:
-        attrs["fmtp"] = [f"{payload_type} {fmtp}"]
-    attrs.setdefault("sendrecv", [])
-
-    media = MediaDescription(
-        media="video",
-        port=video_rtp_port,
-        proto="RTP/AVP",
-        formats=formats,
-        attributes=attrs,
+    return _message(
+        _native.build_sdp(
+            advertised_ip or local_ip,
+            _id(session_id),
+            video_rtp_port,
+            (payload_type, codec_name, clock_rate, None, fmtp),
+            None,
+        )
     )
-    media.codecs = _extract_codecs(media)
-
-    return _build_sdp_envelope(local_ip, session_id, "-", [media], advertised_ip=advertised_ip)
