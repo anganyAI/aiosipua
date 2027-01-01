@@ -1,6 +1,7 @@
 //! Python model and asyncio adapters live in src/aiosipua.
 mod dialog;
 mod headers;
+mod registration;
 mod sdp;
 mod transaction;
 use aiosipua::wire::{self, Headers, StartLine};
@@ -40,6 +41,7 @@ fn stream_length(header: &[u8]) -> PyResult<usize> {
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     headers::register(m)?;
+    registration::register(m)?;
     dialog::register(m)?;
     transaction::register(m)?;
     sdp::register(m)?;

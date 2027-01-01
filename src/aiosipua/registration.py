@@ -20,21 +20,20 @@ Usage::
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import enum
 import logging
 from typing import TYPE_CHECKING, Any
 
+from . import _native
 from .auth import answer_challenge
-from .headers import CSeq, Via, parse_uri, stringify_cseq, stringify_via
-from .message import SipRequest
-from .utils import format_addr, generate_branch, generate_call_id, generate_tag
+from .dialog import _request_from_fields
+from .utils import generate_branch, generate_call_id, generate_tag
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from .auth import SipDigestAuth
-    from .message import SipResponse
+    from .message import SipRequest, SipResponse
     from .uac import SipUAC
 
 logger = logging.getLogger(__name__)
@@ -93,10 +92,9 @@ class Registration:
         self.user_agent = user_agent
 
         addr = uac._local_addr()
-        aor_uri = parse_uri(aor)
-        userpart = f"{aor_uri.user}@" if aor_uri.user else ""
-        self.contact_uri = contact_uri or f"sip:{userpart}{format_addr(*addr)}"
-        self.registrar_uri = registrar_uri or f"sip:{aor_uri.host}"
+        contact, registrar_target = _native.registration_targets(aor, *addr)
+        self.contact_uri = contact_uri or contact
+        self.registrar_uri = registrar_uri or registrar_target
 
         self.call_id = generate_call_id(addr[0])
         self.state = RegistrationState.UNREGISTERED
@@ -137,24 +135,19 @@ class Registration:
     def _send_register(
         self, expires: int, *, auth_header: tuple[str, str] | None = None
     ) -> SipRequest:
-        self._cseq += 1
-        addr = self.uac._local_addr()
-
-        request = SipRequest(method="REGISTER", uri=self.registrar_uri)
-        via = Via(
-            transport="UDP",
-            host=addr[0],
-            port=addr[1],
-            params={"branch": generate_branch(), "rport": None},
+        binding = (
+            self.aor,
+            self.contact_uri,
+            self.registrar_uri,
+            self.call_id,
+            self._from_tag,
+            self._cseq,
         )
-        request.headers.append("Via", stringify_via(via))
-        request.headers.set_single("From", f"<{self.aor}>;tag={self._from_tag}")
-        request.headers.set_single("To", f"<{self.aor}>")
-        request.headers.set_single("Call-ID", self.call_id)
-        request.headers.set_single("CSeq", stringify_cseq(CSeq(seq=self._cseq, method="REGISTER")))
-        request.headers.set_single("Max-Forwards", "70")
-        request.headers.set_single("Contact", f"<{self.contact_uri}>")
-        request.headers.set_single("Expires", str(expires))
+        host, port = self.uac._local_addr()
+        self._cseq, headers = _native.registration_request(
+            binding, (host, port, generate_branch()), expires
+        )
+        request = _request_from_fields("REGISTER", (self.registrar_uri, headers))
         if self.user_agent:
             request.headers.set_single("User-Agent", self.user_agent)
         if auth_header is not None:
@@ -170,16 +163,25 @@ class Registration:
         """Process a REGISTER response (dispatched by the UAC)."""
         self.uac.transactions.match_response(response)
         status = response.status_code
-
-        if status < 200:
+        action, minimum = _native.registration_decision(
+            status,
+            self.auth is not None and self._auth_attempts == 0,
+            self.expires,
+            self._min_expires_attempts >= 1,
+            response.get_header("min-expires") or "",
+        )
+        if action == "pending":
             return
-        if 200 <= status <= 299:
+        if action == "success":
             self._on_success(response)
-        elif status in (401, 407) and self.auth is not None and self._auth_attempts == 0:
+        elif action == "authenticate":
             if not self._retry_with_auth(response, status):
                 self._fail(status, response.reason_phrase)
-        elif status == 423:
-            self._on_interval_too_brief(response)
+        elif minimum is not None:
+            self._min_expires_attempts += 1
+            self.expires = minimum
+            logger.info("Registrar requires Expires >= %d for %s — retrying", minimum, self.aor)
+            self._send_register(self.expires)
         else:
             self._fail(status, response.reason_phrase)
 
@@ -201,16 +203,9 @@ class Registration:
 
     def _granted_expires(self, response: SipResponse) -> int:
         """Granted interval: Contact ``expires`` param, else Expires header (RFC 3261 §10.3)."""
-        for contact in response.contact:
-            value = contact.params.get("expires")
-            if value:
-                with contextlib.suppress(ValueError):
-                    return int(value)
-        header = response.get_header("expires")
-        if header:
-            with contextlib.suppress(ValueError):
-                return int(header)
-        return self.expires
+        return _native.granted(
+            response.headers.get("contact"), response.get_header("expires"), self.expires
+        )
 
     def _retry_with_auth(self, response: SipResponse, status: int) -> bool:
         assert self.auth is not None  # guaranteed by caller
@@ -223,22 +218,6 @@ class Registration:
         self._send_register(expires, auth_header=auth_header)
         logger.info("Retrying REGISTER with %s for %s", auth_header[0], self.aor)
         return True
-
-    def _on_interval_too_brief(self, response: SipResponse) -> None:
-        raw = response.get_header("min-expires") or ""
-        try:
-            min_expires = int(raw)
-        except ValueError:
-            min_expires = 0
-
-        if self._min_expires_attempts >= 1 or min_expires <= self.expires:
-            self._fail(423, response.reason_phrase)
-            return
-
-        self._min_expires_attempts += 1
-        self.expires = min_expires
-        logger.info("Registrar requires Expires >= %d for %s — retrying", min_expires, self.aor)
-        self._send_register(self.expires)
 
     def _fail(self, status: int, reason: str) -> None:
         self.state = RegistrationState.FAILED
