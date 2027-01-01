@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from . import _native
 from .message import SipMessage, SipRequest, SipResponse
@@ -103,8 +103,10 @@ class _UdpProtocol(asyncio.DatagramProtocol):
         self._owner = transport_owner
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        assert isinstance(transport, asyncio.DatagramTransport)
-        self._owner._bound(transport)  # noqa: SLF001
+        # Python 3.11's selector transport implements the datagram API without
+        # inheriting DatagramTransport. This protocol only runs on UDP endpoints.
+        udp = cast("asyncio.DatagramTransport", transport)
+        self._owner._bound(udp)  # noqa: SLF001
 
     def datagram_received(self, data: bytes, addr: tuple[str, int] | Any) -> None:
         # addr may be (host, port) or (host, port, flow, scope) for IPv6
