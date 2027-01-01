@@ -1,4 +1,4 @@
-.PHONY: install lint format typecheck test clean build-dist publish release
+.PHONY: rust-check install lint format typecheck test clean build-dist publish release
 
 install:
 	uv sync
@@ -13,8 +13,13 @@ format:
 typecheck:
 	uv run mypy src/
 
+rust-check:
+	cargo fmt --all -- --check
+	cargo clippy --locked --workspace --all-targets -- -D warnings
+	cargo test --locked --workspace
+
 test:
-	uv run pytest tests/ -v
+	uv run --all-extras pytest tests/ -v
 
 clean:
 	rm -rf dist/ build/ *.egg-info src/*.egg-info .mypy_cache .pytest_cache .ruff_cache
@@ -26,4 +31,4 @@ build-dist: clean
 publish: build-dist
 	uv publish --username __token__ --password "$$(grep password ~/.pypirc | head -1 | cut -d' ' -f3)"
 
-release: lint typecheck test publish
+release: rust-check lint typecheck test publish

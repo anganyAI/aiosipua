@@ -1,0 +1,9 @@
+MAX_HEADERS: int
+MAX_HEADER_BYTES: int
+MAX_BODY_BYTES: int
+
+def parse_message(
+    data: bytes,
+) -> tuple[int | None, str, str, list[tuple[str, str]], bytes, tuple[int, int] | None]: ...
+def encode_message(start: str, headers: list[tuple[str, str]], body: bytes) -> bytes: ...
+def stream_length(header: bytes) -> int: ...

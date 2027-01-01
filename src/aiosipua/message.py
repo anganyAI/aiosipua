@@ -10,17 +10,15 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from . import _native
 from .headers import (
-    MULTI_INSTANCE_HEADERS,
     Address,
     CaseInsensitiveDict,
     CSeq,
     Via,
-    expand_compact_header,
     parse_address,
     parse_cseq,
     parse_via,
-    prettify_header_name,
     stringify_address,
     stringify_cseq,
     stringify_via,
@@ -29,7 +27,7 @@ from .headers import (
 logger = logging.getLogger(__name__)
 
 # Hard cap on header count per message — beyond this is hostile input
-MAX_HEADERS = 256
+MAX_HEADERS = _native.MAX_HEADERS
 
 # Mandatory request headers (RFC 3261 §8.1.1); Max-Forwards excluded on
 # purpose — established UAs routinely omit it on in-dialog requests
@@ -39,58 +37,6 @@ REQUIRED_REQUEST_HEADERS = ("via", "from", "to", "call-id", "cseq")
 def missing_required_headers(request: SipRequest) -> list[str]:
     """Names of mandatory headers absent from the request (RFC 3261 §8.1.1)."""
     return [name for name in REQUIRED_REQUEST_HEADERS if not request.headers.get(name)]
-
-
-def _split_multi_value(s: str) -> list[str]:
-    """Split a header value on commas, respecting angle brackets and quotes.
-
-    State machine: tracks nesting inside ``< >`` and ``" "`` so that commas
-    within URIs or quoted strings are not treated as separators.
-    """
-    parts: list[str] = []
-    current: list[str] = []
-    depth = 0
-    in_quotes = False
-
-    for ch in s:
-        if ch == '"' and depth == 0:
-            in_quotes = not in_quotes
-            current.append(ch)
-        elif ch == "<" and not in_quotes:
-            depth += 1
-            current.append(ch)
-        elif ch == ">" and not in_quotes:
-            depth = max(0, depth - 1)
-            current.append(ch)
-        elif ch == "," and depth == 0 and not in_quotes:
-            parts.append("".join(current).strip())
-            current = []
-        else:
-            current.append(ch)
-
-    tail = "".join(current).strip()
-    if tail:
-        parts.append(tail)
-    return parts
-
-
-def _reconcile_content_length(headers: CaseInsensitiveDict, body: bytes) -> bytes:
-    """Reconcile the body with the declared Content-Length (RFC 3261 §18.3)."""
-    raw = headers.get_first("content-length")
-    if raw is None:
-        return body
-    try:
-        declared = int(raw.strip())
-    except ValueError:
-        return body
-    if declared < 0:
-        return body
-    if len(body) > declared:
-        logger.warning("Body longer than Content-Length (%d > %d) — trimming", len(body), declared)
-        return body[:declared]
-    if len(body) < declared:
-        logger.warning("Body shorter than Content-Length (%d < %d)", len(body), declared)
-    return body
 
 
 @dataclass
@@ -115,77 +61,21 @@ class SipMessage:
         raw = data.encode("utf-8") if isinstance(data, str) else data
 
         # Split headers from body, preserving body content as-is
-        if b"\r\n\r\n" in raw:
-            header_blob, _, body = raw.partition(b"\r\n\r\n")
-        elif b"\n\n" in raw:
-            header_blob, _, body = raw.partition(b"\n\n")
-        else:
-            header_blob = raw
-            body = b""
-
-        header_section = header_blob.decode("utf-8", errors="replace")
-
-        # Normalize line endings in header section only
-        header_section = header_section.replace("\r\n", "\n").replace("\r", "\n")
-        lines = header_section.split("\n")
-        if not lines:
-            raise ValueError("Empty SIP message")
-
-        start_line = lines[0].strip()
-        if not start_line:
-            raise ValueError("Missing start line")
-
-        # Unfold continuation lines (RFC 3261 §7.3.1)
-        header_lines: list[str] = []
-        for line in lines[1:]:
-            if not line:
-                continue
-            if line[0] in (" ", "\t") and header_lines:
-                # Continuation of previous header
-                header_lines[-1] += " " + line.strip()
+        code, method, tail, fields, body, mismatch = _native.parse_message(bytes(raw))
+        if mismatch:
+            actual, declared = mismatch
+            if actual > declared:
+                logger.warning(
+                    "Body longer than Content-Length (%d > %d) — trimming", actual, declared
+                )
             else:
-                header_lines.append(line)
-
-        if len(header_lines) > MAX_HEADERS:
-            raise ValueError(f"Too many headers ({len(header_lines)} > {MAX_HEADERS})")
-
-        # Parse headers
+                logger.warning("Body shorter than Content-Length (%d < %d)", actual, declared)
         headers = CaseInsensitiveDict()
-        for line in header_lines:
-            colon_idx = line.find(":")
-            if colon_idx == -1:
-                continue
-            name = line[:colon_idx].strip()
-            value = line[colon_idx + 1 :].strip()
-
-            # Expand compact headers
-            name = expand_compact_header(name)
-
-            # Split multi-value headers
-            lower = name.lower()
-            if lower in MULTI_INSTANCE_HEADERS:
-                for val in _split_multi_value(value):
-                    headers.append(name, val)
-            else:
-                headers.append(name, value)
-
-        body = _reconcile_content_length(headers, body)
-
-        # Detect request vs response
-        if start_line.startswith("SIP/"):
-            # Response: "SIP/2.0 200 OK"
-            parts = start_line.split(None, 2)
-            status_code = int(parts[1]) if len(parts) > 1 else 0
-            reason = parts[2] if len(parts) > 2 else ""
-            return SipResponse(
-                headers=headers, body=body, status_code=status_code, reason_phrase=reason
-            )
-        else:
-            # Request: "INVITE sip:bob@example.com SIP/2.0"
-            parts = start_line.split(None, 2)
-            if len(parts) < 3:
-                raise ValueError(f"Malformed request line: {start_line!r}")
-            return SipRequest(headers=headers, body=body, method=parts[0], uri=parts[1])
+        for name, value in fields:
+            headers.append(name, value)
+        if code is not None:
+            return SipResponse(headers=headers, body=body, status_code=code, reason_phrase=tail)
+        return SipRequest(headers=headers, body=body, method=method, uri=tail)
 
     def serialize(self) -> str:
         """Textual view of the wire format (lossy when the body is binary)."""
@@ -198,14 +88,8 @@ class SipMessage:
         """Wire format: headers with an exact Content-Length, then the raw body."""
         self.headers.set_single("Content-Length", str(len(self.body)))
 
-        lines: list[str] = [self._start_line()]
-        for name, values in self.headers.items():
-            pretty = prettify_header_name(name)
-            for val in values:
-                lines.append(f"{pretty}: {val}")
-        lines.append("")
-        lines.append("")
-        return "\r\n".join(lines).encode("utf-8") + self.body
+        fields = [(name, v) for name, values in self.headers.items() for v in values]
+        return _native.encode_message(self._start_line(), fields, bytes(self.body))
 
     @property
     def text(self) -> str:

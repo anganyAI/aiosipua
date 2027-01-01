@@ -1,0 +1,9 @@
+[workspace]
+members = ["crates/aiosipua", "bindings/python"]
+default-members = ["crates/aiosipua"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/anganyAI/aiosipua"

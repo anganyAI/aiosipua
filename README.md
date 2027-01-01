@@ -3,10 +3,11 @@
 [![CI](https://github.com/anganyAI/aiosipua/actions/workflows/ci.yml/badge.svg)](https://github.com/anganyAI/aiosipua/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/aiosipua)](https://pypi.org/project/aiosipua/)
 
-Asyncio SIP micro-library for Python. Companion to [aiortp](https://github.com/anganyAI/aiortp).
+SIP signaling in Rust with an asyncio API for Python. Companion to [aiortp](https://github.com/anganyAI/aiortp).
 
 Built for voice AI backends that need SIP signaling without the bloat of a full
-SIP stack. Zero runtime dependencies, strict type hints, Python 3.11+.
+SIP stack. Python 3.11+ with type hints and a PyO3 extension. Building from source requires Rust and Cargo.
+The Rust library in `crates/aiosipua` has no runtime dependencies.
 
 ## Features
 

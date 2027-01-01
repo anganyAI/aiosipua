@@ -1,0 +1,15 @@
+[package]
+name = "aiosipua-python"
+version = "0.7.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+aiosipua = { path = "../../crates/aiosipua" }
+pyo3 = { version = "0.30", features = ["abi3-py311"] }

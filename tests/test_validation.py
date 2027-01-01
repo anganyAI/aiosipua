@@ -165,3 +165,32 @@ class TestSizeCaps:
 
         writer.close()
         await server.stop()
+
+
+async def test_tcp_frames_remain_separate_after_compact_length() -> None:
+    from aiosipua.transport import _read_sip_message
+
+    first = b"INFO sip:a SIP/2.0\r\nl : 3\r\n\r\n\xff\x00x"
+    second = b"OPTIONS sip:a SIP/2.0\r\nContent-Length: 0\r\n\r\n"
+    reader = asyncio.StreamReader()
+    reader.feed_data(first + second)
+    reader.feed_eof()
+    assert await _read_sip_message(reader) == first
+    assert await _read_sip_message(reader) == second
+
+
+async def test_tcp_ambiguous_length_stops_reader() -> None:
+    from aiosipua.transport import _read_sip_message
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"INFO sip:a SIP/2.0\r\nl: 3\r\nContent-Length: 2\r\n\r\nxyz")
+    reader.feed_eof()
+    assert await _read_sip_message(reader) is None
+
+
+def test_revalidate_mutable_headers_before_serialization() -> None:
+    req = SipRequest(method="OPTIONS", uri="sip:a")
+    req.set_header("Subject", "hello")
+    req.get_header_values("Subject").append("abc\r\nInvalid: one")
+    with pytest.raises(ValueError, match="line breaks"):
+        bytes(req)

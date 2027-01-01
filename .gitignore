@@ -21,3 +21,6 @@ ENV/
 *.log
 .DS_Store
 tasks/
+
+/target/
+*.pyd

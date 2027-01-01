@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from . import _native
 from .headers import parse_via, stringify_via
 from .message import SipMessage, SipRequest, SipResponse
 
@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 MessageCallback = Callable[[SipRequest | SipResponse, tuple[str, int]], None]
 
 # Stream caps — a TCP peer exceeding these is hostile, the connection is dropped
-MAX_HEADER_BYTES = 64 * 1024
-MAX_BODY_BYTES = 1024 * 1024
+MAX_HEADER_BYTES = _native.MAX_HEADER_BYTES
+MAX_BODY_BYTES = _native.MAX_BODY_BYTES
 
 
 def _stamp_via_received(request: SipRequest, addr: tuple[str, int]) -> None:
@@ -315,23 +315,10 @@ async def _read_sip_message(reader: asyncio.StreamReader) -> bytes | None:
         if header_buf.endswith(b"\r\n\r\n"):
             break
 
-    # Parse Content-Length from headers
-    content_length = 0
-    header_text = header_buf.decode("utf-8", errors="replace")
-    for hdr_line in header_text.split("\r\n"):
-        lower = hdr_line.lower()
-        if lower.startswith("content-length:") or lower.startswith("l:"):
-            _, _, val = hdr_line.partition(":")
-            with contextlib.suppress(ValueError):
-                content_length = int(val.strip())
-            break
-
-    if content_length > MAX_BODY_BYTES:
-        logger.warning(
-            "TCP peer declared a %d-byte body (max %d) — dropping connection",
-            content_length,
-            MAX_BODY_BYTES,
-        )
+    try:
+        content_length = _native.stream_length(bytes(header_buf))
+    except ValueError as exc:
+        logger.warning("Invalid SIP stream framing (%s), dropping connection", exc)
         return None
 
     # Read body
