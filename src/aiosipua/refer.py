@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from . import _native
 from .headers import parse_address, stringify_uri
 from .utils import format_addr
 
@@ -106,22 +107,14 @@ def notify_refer(
 
     Returns the NOTIFY, or ``None`` if the call has no transport.
     """
-    from .dialog import _default_reason
-
-    if not reason:
-        reason = _default_reason(status_code)
-    if final is None:
-        final = status_code >= 200
-
+    state, body = _native.transfer_status(status_code, reason, final)
     addr = call._signaling_addr()
     notify = call.dialog.create_request("NOTIFY", via_host=addr[0], via_port=addr[1])
     notify.headers.set_single("Event", "refer")
-    notify.headers.set_single(
-        "Subscription-State", "terminated;reason=noresource" if final else "active;expires=60"
-    )
+    notify.headers.set_single("Subscription-State", state)
     notify.headers.set_single("Contact", f"<sip:{format_addr(*addr)}>")
     notify.headers.set_single("Content-Type", "message/sipfrag;version=2.0")
-    notify.text = f"SIP/2.0 {status_code} {reason}\r\n"
+    notify.text = body
 
     if call.transport is None:
         return None
@@ -131,12 +124,4 @@ def notify_refer(
 
 def _parse_sipfrag(body: str) -> tuple[int, str]:
     """Extract ``(status, reason)`` from a sipfrag status line, ``(0, "")`` if invalid."""
-    line = body.strip().splitlines()[0] if body.strip() else ""
-    parts = line.split(None, 2)
-    if len(parts) < 2 or not parts[0].upper().startswith("SIP/"):
-        return 0, ""
-    try:
-        status = int(parts[1])
-    except ValueError:
-        return 0, ""
-    return status, parts[2] if len(parts) > 2 else ""
+    return _native.sipfrag(body)

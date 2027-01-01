@@ -12,6 +12,7 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from . import _native
 from . import transaction as _timers
 from .dialog import DialogState, _default_reason
 from .sdp import serialize_sdp
@@ -193,8 +194,9 @@ class IncomingCall:
 
         extra: dict[str, str] = {}
         if self.session_interval:
-            refresher = "uas" if self.session_refresher_us else "uac"
-            extra["Session-Expires"] = f"{self.session_interval};refresher={refresher}"
+            extra["Session-Expires"] = _native.session_header(
+                self.session_interval, self.session_refresher_us
+            )
             if self._caller_supports("timer"):
                 extra["Require"] = "timer"
 
@@ -297,14 +299,10 @@ class IncomingCall:
         self, response: SipResponse, on_timeout: Callable[[], None]
     ) -> None:
         """Retransmit *response* with T1-doubling until cancelled or 64×T1 elapses."""
-        interval = _timers.T1
-        elapsed = 0.0
-        while elapsed < _timers.TIMER_H:
+        for interval in _native.Retransmit(_timers.T1, _timers.T2, _timers.TIMER_H):
             await asyncio.sleep(interval)
-            elapsed += interval
             if self.transport is not None:
                 self.transport.send_reply(response)
-            interval = min(interval * 2, _timers.T2)
         on_timeout()
 
     def _start_2xx_retransmission(self, response: SipResponse) -> None:
@@ -331,12 +329,7 @@ class IncomingCall:
 
     def _ack_reliable(self, rack: str) -> bool:
         """Match a PRACK's RAck against the pending reliable provisional."""
-        parts = rack.split()
-        try:
-            rseq = int(parts[0]) if parts else -1
-        except ValueError:
-            return False
-        if self._pending_rseq is None or rseq != self._pending_rseq:
+        if not _native.acknowledged(rack, self._pending_rseq):
             return False
         self._pending_rseq = None
         self._stop_reliable_retransmission()

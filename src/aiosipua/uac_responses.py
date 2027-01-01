@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from . import _native
 from .auth import answer_challenge
 from .sdp import parse_sdp
 from .session_timer import SessionTimer, parse_session_expires, peer_allows_update
@@ -55,11 +56,17 @@ def process_response(uac: SipUAC, response: SipResponse, addr: tuple[str, int]) 
 
     status = response.status_code
 
-    if status == 100:
+    action, minimum = _native.invite_action(
+        status,
+        call._auth is not None and call._auth_attempts == 0,
+        None if call._se_retried else call._session_expires_requested,
+        response.get_header("min-se") or "",
+    )
+    if action == "trying":
         # 100 Trying — just log
         logger.debug("100 Trying for %s", call_id)
 
-    elif status in (180, 183):
+    elif action == "ringing":
         # Provisional — update remote tag, PRACK if reliable, fire ringing callback
         _update_remote_tag(call, response)
         _prack_if_reliable(uac, call, response)
@@ -67,7 +74,7 @@ def process_response(uac: SipUAC, response: SipResponse, addr: tuple[str, int]) 
         if call.on_ringing is not None:
             call.on_ringing(call)
 
-    elif 200 <= status <= 299:
+    elif action == "answer":
         # Success — confirm dialog, parse SDP answer, send ACK
         _update_remote_tag(call, response)
 
@@ -89,16 +96,16 @@ def process_response(uac: SipUAC, response: SipResponse, addr: tuple[str, int]) 
             # 2xx to a re-INVITE: ACK only, no answer callback replay
             logger.info("re-INVITE answered: %s", call_id)
 
-    elif status == 422 and call._session_expires_requested and not call._se_retried:
+    elif minimum is not None:
         # Session Interval Too Small — retry with the registrar's Min-SE (RFC 4028 §6)
-        _retry_invite_min_se(uac, call, response)
+        _retry_invite_min_se(uac, call, minimum)
 
-    elif status in (401, 407) and call._auth is not None and call._auth_attempts == 0:
+    elif action == "authenticate":
         # Auth challenge — retry with credentials, else fall through to rejection
         if not _retry_invite_with_auth(uac, call, response, status):
             _reject_call(uac, call, status, response.reason_phrase)
 
-    elif 300 <= status <= 699:
+    elif action == "reject":
         _reject_call(uac, call, status, response.reason_phrase)
 
 
@@ -129,22 +136,16 @@ def _prack_if_reliable(uac: SipUAC, call: OutgoingCall, response: SipResponse) -
 
     Retransmitted provisionals (same RSeq) are PRACKed only once.
     """
-    rseq_raw = response.get_header("rseq")
-    if not rseq_raw:
-        return
-    try:
-        rseq = int(rseq_raw.strip())
-    except ValueError:
-        return
-    if rseq <= call._last_pracked_rseq:
-        return
-
     cseq = response.cseq
-    cseq_num = cseq.seq if cseq else 1
-
+    pending = _native.prack(
+        response.get_header("rseq") or "", call._last_pracked_rseq, cseq.seq if cseq else 1
+    )
+    if pending is None:
+        return
+    rseq, rack = pending
     addr = uac._local_addr()
     prack = call.dialog.create_request("PRACK", via_host=addr[0], via_port=addr[1])
-    prack.headers.set_single("RAck", f"{rseq} {cseq_num} INVITE")
+    prack.headers.set_single("RAck", rack)
 
     uac.transactions.create_client(prack)
     uac.transport.send(prack, call.remote_addr)
@@ -201,18 +202,8 @@ def apply_session_headers(call: OutgoingCall, invite: SipRequest) -> None:
     invite.headers.set_single("Session-Expires", str(call._session_expires_requested))
 
 
-def _retry_invite_min_se(uac: SipUAC, call: OutgoingCall, response: SipResponse) -> None:
+def _retry_invite_min_se(uac: SipUAC, call: OutgoingCall, min_se: int) -> None:
     """Answer a 422 by retrying the INVITE with the server's Min-SE (RFC 4028 §6)."""
-    raw = response.get_header("min-se") or ""
-    try:
-        min_se = int(raw.strip())
-    except ValueError:
-        min_se = 0
-    requested = call._session_expires_requested or 0
-    if min_se <= requested:
-        _reject_call(uac, call, 422, response.reason_phrase)
-        return
-
     call._se_retried = True
     call._session_expires_requested = min_se
 

@@ -3,6 +3,7 @@ mod dialog;
 mod headers;
 mod registration;
 mod sdp;
+mod signaling;
 mod transaction;
 use aiosipua::wire::{self, Headers, StartLine};
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -41,6 +42,7 @@ fn stream_length(header: &[u8]) -> PyResult<usize> {
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     headers::register(m)?;
+    signaling::register(m)?;
     registration::register(m)?;
     dialog::register(m)?;
     transaction::register(m)?;

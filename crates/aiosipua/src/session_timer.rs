@@ -20,3 +20,39 @@ pub fn peer_allows_update(allow: &[String]) -> bool {
             .iter()
             .any(|v| v.trim().eq_ignore_ascii_case("update"))
 }
+
+/// A rejected interval carries the required Min-SE for a 422 response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Agreement {
+    pub interval: i64,
+    pub uas_refreshes: bool,
+}
+
+pub fn negotiate(
+    value: &str,
+    default: i64,
+    minimum: i64,
+    allow: &[String],
+) -> Result<Agreement, i64> {
+    let (interval, role) = if value.is_empty() {
+        (default, None)
+    } else {
+        parse(value)
+    };
+    if interval > 0 && interval < minimum {
+        return Err(minimum);
+    }
+    Ok(Agreement {
+        interval: if interval > 0 { interval } else { default },
+        uas_refreshes: role.as_deref() != Some("uac") && peer_allows_update(allow),
+    })
+}
+impl Agreement {
+    pub fn header(self) -> String {
+        format!(
+            "{};refresher={}",
+            self.interval,
+            if self.uas_refreshes { "uas" } else { "uac" }
+        )
+    }
+}

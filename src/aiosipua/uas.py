@@ -13,6 +13,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from . import _native
 from .dialog import (
     Dialog,
     DialogState,
@@ -27,8 +28,6 @@ from .sdp import SdpMessage, parse_sdp
 from .session_timer import (
     DEFAULT_MIN_SE,
     SessionTimer,
-    parse_session_expires,
-    peer_allows_update,
     send_session_refresh,
 )
 from .transaction import TransactionLayer, TransactionState
@@ -287,11 +286,13 @@ class SipUAS:
         session_interval: int | None = None
         refresher_us = True
         if self.session_expires is not None:
-            se_raw = request.get_header("session-expires")
-            interval, refresher = (
-                parse_session_expires(se_raw) if se_raw else (self.session_expires, None)
+            agreement = _native.session_agreement(
+                request.get_header("session-expires") or "",
+                self.session_expires,
+                self.min_se,
+                request.headers.get("allow"),
             )
-            if 0 < interval < self.min_se:
+            if agreement is None:
                 self._send_error(
                     request,
                     422,
@@ -299,12 +300,7 @@ class SipUAS:
                     extra_headers={"Min-SE": str(self.min_se)},
                 )
                 return
-            session_interval = interval if interval > 0 else self.session_expires
-            # Honour the offered refresher; we never refresh through re-INVITE,
-            # so hand the role to the peer when its Allow lacks UPDATE
-            refresher_us = refresher != "uac"
-            if refresher_us and not peer_allows_update(request.headers.get("allow")):
-                refresher_us = False
+            session_interval, refresher_us = agreement
 
         # Parse SDP offer from body
         sdp_offer = None

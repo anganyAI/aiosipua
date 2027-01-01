@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from . import _native
-from .headers import parse_via, stringify_via
 from .message import SipMessage, SipRequest, SipResponse
 
 logger = logging.getLogger(__name__)
@@ -29,26 +28,9 @@ def _stamp_via_received(request: SipRequest, addr: tuple[str, int]) -> None:
     and fills in ``rport`` with the source port when the client requested it
     (valueless ``rport`` parameter).
     """
-    raw_vias = request.headers.get("via")
-    if not raw_vias:
-        return
-    via = parse_via(raw_vias[0])
-
-    rport_requested = "rport" in via.params and not via.params["rport"]
-    changed = False
-    if via.host != addr[0] or rport_requested:
-        via.params["received"] = addr[0]
-        changed = True
-    if rport_requested:
-        via.params["rport"] = str(addr[1])
-        changed = True
-
-    if changed:
-        rest = raw_vias[1:]
-        request.headers.remove("Via")
-        request.headers.append("Via", stringify_via(via))
-        for v in rest:
-            request.headers.append("Via", v)
+    vias = request.headers.get("via")
+    if vias and (stamped := _native.stamp_via(vias[0], *addr)) is not None:
+        vias[0] = stamped
 
 
 def _response_destination(msg: SipResponse) -> tuple[str, int] | None:
@@ -57,22 +39,8 @@ def _response_destination(msg: SipResponse) -> tuple[str, int] | None:
     Uses the topmost Via header: ``received`` parameter overrides the host,
     ``rport`` parameter (with a value) overrides the port.
     """
-    vias = msg.via
-    if not vias:
-        return None
-    top_via = vias[0]
-
-    host = top_via.received or top_via.host
-    port_str = top_via.rport
-    if port_str is not None and port_str != "":
-        try:
-            port = int(port_str)
-        except ValueError:
-            port = top_via.port or 5060
-    else:
-        port = top_via.port or 5060
-
-    return (host, port)
+    via = msg.headers.get_first("via")
+    return _native.destination(via) if via is not None else None
 
 
 # --- Base transport ---
