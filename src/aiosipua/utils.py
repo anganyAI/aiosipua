@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import uuid
 
+from . import _native
+
 
 def generate_call_id(domain: str) -> str:
     """Generate a unique Call-ID in the form ``{uuid4}@{domain}``."""
@@ -23,9 +25,7 @@ def generate_tag() -> str:
 
 def bracket_ipv6(host: str) -> str:
     """Bracket a bare IPv6 literal for URI/Via serialization (RFC 3261 §19.1.1)."""
-    if ":" in host and not host.startswith("["):
-        return f"[{host}]"
-    return host
+    return _native.bracket(host)
 
 
 def format_addr(host: str, port: int) -> str:

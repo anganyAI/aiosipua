@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from . import _native
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -32,64 +34,10 @@ def expand_compact_header(name: str) -> str:
 
 # --- Header name prettification ---
 
-_PRETTY_NAMES: dict[str, str] = {
-    "accept": "Accept",
-    "accept-encoding": "Accept-Encoding",
-    "accept-language": "Accept-Language",
-    "alert-info": "Alert-Info",
-    "allow": "Allow",
-    "authentication-info": "Authentication-Info",
-    "authorization": "Authorization",
-    "call-id": "Call-ID",
-    "call-info": "Call-Info",
-    "contact": "Contact",
-    "content-disposition": "Content-Disposition",
-    "content-encoding": "Content-Encoding",
-    "content-language": "Content-Language",
-    "content-length": "Content-Length",
-    "content-type": "Content-Type",
-    "cseq": "CSeq",
-    "date": "Date",
-    "error-info": "Error-Info",
-    "event": "Event",
-    "expires": "Expires",
-    "from": "From",
-    "in-reply-to": "In-Reply-To",
-    "max-forwards": "Max-Forwards",
-    "mime-version": "MIME-Version",
-    "min-expires": "Min-Expires",
-    "organization": "Organization",
-    "path": "Path",
-    "priority": "Priority",
-    "proxy-authenticate": "Proxy-Authenticate",
-    "proxy-authorization": "Proxy-Authorization",
-    "proxy-require": "Proxy-Require",
-    "record-route": "Record-Route",
-    "refer-to": "Refer-To",
-    "reply-to": "Reply-To",
-    "require": "Require",
-    "retry-after": "Retry-After",
-    "route": "Route",
-    "server": "Server",
-    "subject": "Subject",
-    "supported": "Supported",
-    "timestamp": "Timestamp",
-    "to": "To",
-    "unsupported": "Unsupported",
-    "user-agent": "User-Agent",
-    "via": "Via",
-    "warning": "Warning",
-    "www-authenticate": "WWW-Authenticate",
-}
-
 
 def prettify_header_name(name: str) -> str:
     """Return the canonical casing for a known SIP header, or title-case fallback."""
-    pretty = _PRETTY_NAMES.get(name.lower())
-    if pretty is not None:
-        return pretty
-    # Title-case fallback: capitalize each word separated by hyphens
-    return "-".join(part.capitalize() for part in name.split("-"))
+    return _native.pretty(name)
 
 
 # --- Multi-instance headers ---
