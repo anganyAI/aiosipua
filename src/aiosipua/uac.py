@@ -14,12 +14,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from .dialog import Dialog, DialogState
+from .dialog import Dialog, DialogState, _cancel
 from .outgoing_call import OutgoingCall
 from .sdp import SdpMessage, serialize_sdp
 from .transaction import TransactionLayer
 from .uac_responses import apply_session_headers, process_response
-from .utils import format_addr, generate_branch, generate_call_id, generate_tag
+from .utils import format_addr, generate_call_id, generate_tag
 
 if TYPE_CHECKING:
     from .auth import SipDigestAuth
@@ -309,43 +309,15 @@ class SipUAC:
         Raises:
             ValueError: If the dialog is not in EARLY state.
         """
-        from .headers import CSeq as CSeqObj
-        from .headers import stringify_cseq
-        from .message import SipRequest
-
         dialog = call.dialog
         if dialog.state != DialogState.EARLY:
             raise ValueError(f"Cannot send CANCEL: dialog is {dialog.state.value}, expected early")
-
-        invite = call.invite
-        cancel = SipRequest(method="CANCEL", uri=invite.uri)
-
-        # Topmost Via copied verbatim — the branch must match the INVITE's
-        top_via = invite.headers.get_first("via")
-        if top_via:
-            cancel.headers.append("Via", top_via)
-
-        for name in ("From", "To", "Call-ID"):
-            val = invite.headers.get_first(name)
-            if val:
-                cancel.headers.set_single(name, val)
-
-        invite_cseq = invite.cseq
-        seq = invite_cseq.seq if invite_cseq else 1
-        cancel.headers.set_single("CSeq", stringify_cseq(CSeqObj(seq=seq, method="CANCEL")))
-        cancel.headers.set_single("Max-Forwards", "70")
-
-        for route in invite.headers.get("route"):
-            cancel.headers.append("Route", route)
-
+        cancel = _cancel(call.invite)
         self.transactions.create_client(cancel)
         self.transport.send(cancel, call.remote_addr)
         dialog.terminate()
-
-        # Remove from outgoing calls if tracked
         self._calls.pop(dialog.call_id, None)
         call._cancel_session_timer()
-
         return cancel
 
     def send_info(
@@ -414,34 +386,10 @@ class SipUAC:
         user_agent: str | None,
     ) -> SipRequest:
         """Build an INVITE for *dialog* with a fresh branch and the next CSeq."""
-        from .headers import CSeq as CSeqObj
-        from .headers import Via, stringify_cseq, stringify_via
-        from .message import SipRequest
-
-        addr = self._local_addr()
-        invite = SipRequest(method="INVITE", uri=dialog.remote_uri)
-
-        via = Via(
-            transport="UDP",
-            host=addr[0],
-            port=addr[1],
-            params={"branch": generate_branch(), "rport": None},
-        )
-        invite.headers.append("Via", stringify_via(via))
-        invite.headers.set_single("From", f"<{dialog.local_uri}>;tag={dialog.local_tag}")
-        invite.headers.set_single("To", f"<{dialog.remote_uri}>")
-        invite.headers.set_single("Call-ID", dialog.call_id)
-        invite.headers.set_single(
-            "CSeq", stringify_cseq(CSeqObj(seq=dialog.next_cseq(), method="INVITE"))
-        )
-        invite.headers.set_single("Max-Forwards", "70")
-        invite.headers.set_single("Contact", f"<sip:{format_addr(*addr)}>")
-        invite.headers.set_single("Supported", "100rel")
-
+        invite = dialog._request("INVITE", *self._local_addr(), initial=True)
         if sdp_offer is not None:
             invite.text = serialize_sdp(sdp_offer)
-            invite.headers.set_single("Content-Type", "application/sdp")
+            invite.content_type = "application/sdp"
         if user_agent:
             invite.headers.set_single("User-Agent", user_agent)
-
         return invite

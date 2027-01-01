@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 from .auth import answer_challenge
 from .sdp import parse_sdp
 from .session_timer import SessionTimer, parse_session_expires, peer_allows_update
-from .utils import generate_branch
 
 if TYPE_CHECKING:
     from .message import SipRequest, SipResponse
@@ -184,58 +183,9 @@ def _send_ack(uac: SipUAC, call: OutgoingCall, response: SipResponse) -> SipRequ
     number as the INVITE being acknowledged — taken from the response's
     CSeq so that re-INVITEs are ACKed with their own number.
     """
-    from .headers import CSeq as CSeqObj
-    from .headers import Via, stringify_cseq, stringify_via
-    from .message import SipRequest
-
-    addr = uac._local_addr()
-
-    # CSeq number of the INVITE being acknowledged (echoed in the response)
-    response_cseq = response.cseq
-    if response_cseq is not None:
-        cseq_num = response_cseq.seq
-    else:
-        invite_cseq = call.invite.cseq
-        cseq_num = invite_cseq.seq if invite_cseq else 1
-
-    ack = SipRequest(
-        method="ACK",
-        uri=call.dialog.remote_target or call.dialog.remote_uri,
-    )
-
-    # Via — new branch
-    via = Via(
-        transport="UDP",
-        host=addr[0],
-        port=addr[1],
-        params={"branch": generate_branch(), "rport": None},
-    )
-    ack.headers.append("Via", stringify_via(via))
-
-    # From (local)
-    ack.headers.set_single("From", f"<{call.dialog.local_uri}>;tag={call.dialog.local_tag}")
-
-    # To (remote — with tag)
-    to_val = f"<{call.dialog.remote_uri}>"
-    if call.dialog.remote_tag:
-        to_val += f";tag={call.dialog.remote_tag}"
-    ack.headers.set_single("To", to_val)
-
-    # Call-ID
-    ack.headers.set_single("Call-ID", call.dialog.call_id)
-
-    # CSeq — same number as INVITE, method=ACK
-    ack.headers.set_single("CSeq", stringify_cseq(CSeqObj(seq=cseq_num, method="ACK")))
-
-    # Max-Forwards
-    ack.headers.set_single("Max-Forwards", "70")
-
-    # Route set
-    for route in call.dialog.route_set:
-        ack.headers.append("Route", route)
-
+    cseq = response.cseq or call.invite.cseq
+    ack = call.dialog._request("ACK", *uac._local_addr(), ack=cseq.seq if cseq else 1)
     uac.transport.send(ack, call.remote_addr)
-
     logger.debug("Sent ACK for %s", call.dialog.call_id)
     return ack
 

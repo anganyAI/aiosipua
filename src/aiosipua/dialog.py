@@ -12,7 +12,7 @@ import enum
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .headers import CSeq, Via, stringify_cseq, stringify_via
+from . import _native
 from .utils import generate_branch, generate_tag
 
 if TYPE_CHECKING:
@@ -79,45 +79,7 @@ class Dialog:
         Builds the request URI from the remote target, sets From/To/Call-ID
         from the dialog, and inserts Route headers from the route set.
         """
-        from .message import SipRequest
-
-        cseq_num = self.next_cseq()
-        branch = generate_branch()
-
-        req = SipRequest(method=method, uri=self.remote_target or self.remote_uri)
-
-        # Via — valueless rport requests symmetric response routing (RFC 3581)
-        via = Via(
-            transport=via_transport,
-            host=via_host,
-            port=via_port,
-            params={"branch": branch, "rport": None},
-        )
-        req.headers.append("Via", stringify_via(via))
-
-        # From (local)
-        req.headers.set_single("From", f"<{self.local_uri}>;tag={self.local_tag}")
-
-        # To (remote)
-        to_val = f"<{self.remote_uri}>"
-        if self.remote_tag:
-            to_val += f";tag={self.remote_tag}"
-        req.headers.set_single("To", to_val)
-
-        # Call-ID
-        req.headers.set_single("Call-ID", self.call_id)
-
-        # CSeq
-        req.headers.set_single("CSeq", stringify_cseq(CSeq(seq=cseq_num, method=method)))
-
-        # Max-Forwards
-        req.headers.set_single("Max-Forwards", "70")
-
-        # Route set
-        for route in self.route_set:
-            req.headers.append("Route", route)
-
-        return req
+        return self._request(method, via_host, via_port, via_transport)
 
     def create_response(
         self,
@@ -134,40 +96,59 @@ class Dialog:
         """
         from .message import SipResponse
 
-        if not reason_phrase:
-            reason_phrase = _default_reason(status_code)
+        reason, headers = _native.dialog_response(
+            self._fields(), _request_fields(request), status_code, reason_phrase, contact
+        )
+        response = SipResponse(status_code=status_code, reason_phrase=reason)
+        for k, v in headers:
+            response.headers.append(k, v)
+        return response
 
-        resp = SipResponse(status_code=status_code, reason_phrase=reason_phrase)
+    def _fields(self) -> _native._Dialog:
+        return (
+            self.call_id,
+            self.local_tag,
+            self.remote_tag,
+            self.local_uri,
+            self.remote_uri,
+            self.remote_target,
+            self.route_set,
+            self.local_cseq,
+            self.remote_cseq,
+        )
 
-        # Copy Via headers
-        for v in request.headers.get("via"):
-            resp.headers.append("Via", v)
+    def _request(
+        self,
+        method: str,
+        host: str,
+        port: int,
+        transport: str = "UDP",
+        *,
+        initial: bool = False,
+        ack: int | None = None,
+    ) -> SipRequest:
+        route = (host, port, transport, generate_branch())
+        seq, fields = _native.dialog_request(self._fields(), method, route, initial, ack)
+        self.local_cseq = seq
+        return _request_from_fields(method, fields)
 
-        # From — copy from request
-        from_val = request.headers.get_first("from")
-        if from_val:
-            resp.headers.set_single("From", from_val)
 
-        # To — copy from request, add our tag
-        to_val = request.headers.get_first("to")
-        if to_val:
-            if self.local_tag and f"tag={self.local_tag}" not in to_val:
-                to_val += f";tag={self.local_tag}"
-            resp.headers.set_single("To", to_val)
+def _request_fields(request: SipRequest) -> _native._Request:
+    return (request.uri, [(k, v) for k, values in request.headers.items() for v in values])
 
-        # Call-ID
-        resp.headers.set_single("Call-ID", self.call_id)
 
-        # CSeq
-        cseq_val = request.headers.get_first("cseq")
-        if cseq_val:
-            resp.headers.set_single("CSeq", cseq_val)
+def _request_from_fields(method: str, fields: _native._Request) -> SipRequest:
+    from .message import SipRequest
 
-        # Contact
-        if contact:
-            resp.headers.set_single("Contact", contact)
+    uri, headers = fields
+    request = SipRequest(method=method, uri=uri)
+    for k, v in headers:
+        request.headers.append(k, v)
+    return request
 
-        return resp
+
+def _cancel(invite: SipRequest) -> SipRequest:
+    return _request_from_fields("CANCEL", _native.cancel(_request_fields(invite)))
 
 
 def create_dialog_from_request(
@@ -186,58 +167,8 @@ def create_dialog_from_request(
         local_tag: Tag for our side; auto-generated if ``None``.
         local_uri: Our URI; derived from the To header if ``None``.
     """
-    if local_tag is None:
-        # In-dialog requests already carry our tag in To — reuse it so
-        # responses don't grow a second tag parameter
-        to_addr_for_tag = request.to_addr
-        local_tag = (to_addr_for_tag.tag if to_addr_for_tag else None) or generate_tag()
-
-    # Extract From (remote) info
-    from_addr = request.from_addr
-    remote_tag = from_addr.tag if from_addr else ""
-    # Extract remote URI from From header
-    remote_uri = ""
-    if from_addr and from_addr.uri:
-        from .headers import stringify_uri
-
-        remote_uri = stringify_uri(from_addr.uri)
-
-    # Extract local URI from To header
-    if local_uri is None:
-        to_addr = request.to_addr
-        if to_addr and to_addr.uri:
-            from .headers import stringify_uri
-
-            local_uri = stringify_uri(to_addr.uri)
-        else:
-            local_uri = request.uri
-
-    # Remote target from Contact
-    remote_target = ""
-    contacts = request.contact
-    if contacts:
-        from .headers import stringify_uri
-
-        remote_target = stringify_uri(contacts[0].uri)
-
-    # Route set from Record-Route (reversed for UAS per RFC 3261 §12.1.1)
-    route_set = list(reversed(request.headers.get("record-route")))
-
-    # Extract CSeq
-    cseq = request.cseq
-    remote_cseq = cseq.seq if cseq else 1
-
     return Dialog(
-        call_id=request.call_id or "",
-        local_tag=local_tag,
-        remote_tag=remote_tag or "",
-        local_uri=local_uri,
-        remote_uri=remote_uri,
-        remote_target=remote_target,
-        route_set=route_set,
-        local_cseq=0,
-        remote_cseq=remote_cseq,
-        state=DialogState.EARLY,
+        *_native.incoming_dialog(_request_fields(request), local_tag, local_uri, generate_tag())
     )
 
 
@@ -247,11 +178,7 @@ def dialog_matches(dialog: Dialog, request: SipRequest) -> bool:
     A request claiming an existing Call-ID but carrying the wrong From/To
     tags does not belong to the dialog and must be answered with 481.
     """
-    from_addr = request.from_addr
-    to_addr = request.to_addr
-    from_tag = (from_addr.tag if from_addr else None) or ""
-    to_tag = (to_addr.tag if to_addr else None) or ""
-    return from_tag == dialog.remote_tag and to_tag == dialog.local_tag
+    return _native.dialog_matches(dialog._fields(), _request_fields(request))
 
 
 def remote_cseq_valid(dialog: Dialog, request: SipRequest) -> bool:
@@ -261,9 +188,7 @@ def remote_cseq_valid(dialog: Dialog, request: SipRequest) -> bool:
     seen; on success the dialog's ``remote_cseq`` is updated.
     """
     cseq = request.cseq
-    if cseq is None:
-        return False
-    if dialog.remote_cseq and cseq.seq <= dialog.remote_cseq:
+    if cseq is None or not _native.remote_cseq_valid(dialog.remote_cseq, cseq.seq):
         return False
     dialog.remote_cseq = cseq.seq
     return True
@@ -271,24 +196,4 @@ def remote_cseq_valid(dialog: Dialog, request: SipRequest) -> bool:
 
 def _default_reason(status_code: int) -> str:
     """Return a default reason phrase for common status codes."""
-    reasons: dict[int, str] = {
-        100: "Trying",
-        180: "Ringing",
-        183: "Session Progress",
-        200: "OK",
-        400: "Bad Request",
-        401: "Unauthorized",
-        403: "Forbidden",
-        404: "Not Found",
-        405: "Method Not Allowed",
-        408: "Request Timeout",
-        480: "Temporarily Unavailable",
-        481: "Call/Transaction Does Not Exist",
-        486: "Busy Here",
-        487: "Request Terminated",
-        488: "Not Acceptable Here",
-        500: "Server Internal Error",
-        503: "Service Unavailable",
-        603: "Decline",
-    }
-    return reasons.get(status_code, "")
+    return _native.default_reason(status_code)
