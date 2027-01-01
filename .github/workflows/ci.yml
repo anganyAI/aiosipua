@@ -32,10 +32,11 @@ jobs:
 
       - name: Test the wheel built from the source archive
         run: |
+          make peer
           uv build
           uv pip install --reinstall dist/*.whl
           .venv/bin/python -I -c "import aiosipua._native"
-          .venv/bin/python -I -m pytest tests --tb=short
+          AIOSIPUA_TEST_PEER=target/debug/examples/loopback .venv/bin/python -I -m pytest tests --tb=short
 
   lint:
     runs-on: ubuntu-latest
