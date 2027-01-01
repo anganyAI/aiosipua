@@ -257,11 +257,18 @@ def _answer_invite(
 
 class TestUacSessionTimers:
     def test_invite_carries_session_headers(self) -> None:
-        transport = FakeTransport()
+        class WireTransport(FakeTransport):
+            def send(self, message: SipRequest | SipResponse, addr: tuple[str, int]) -> None:
+                super().send(SipMessage.parse(bytes(message)), addr)
+
+        transport = WireTransport()
         uac = SipUAC(transport)  # type: ignore[arg-type]
         call = uac.send_invite(
             "sip:bob@example.com", "sip:alice@example.com", REMOTE_ADDR, session_expires=1800
         )
+        sent = transport.sent[0][0]
+        assert sent.get_header("session-expires") == "1800"
+        assert "timer" in sent.headers.get("supported")
         assert call.invite.get_header("session-expires") == "1800"
         assert "timer" in (call.invite.get_header("supported") or "")
 

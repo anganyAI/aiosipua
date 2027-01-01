@@ -111,12 +111,6 @@ class SipUAC:
             for name, value in extra_headers.items():
                 invite.headers.set_single(name, value)
 
-        # Create client transaction
-        self.transactions.create_client(invite)
-
-        # Send
-        self.transport.send(invite, remote_addr)
-
         # Create OutgoingCall
         call = OutgoingCall(
             dialog=dialog,
@@ -131,6 +125,8 @@ class SipUAC:
         if session_expires is not None:
             call._session_expires_requested = session_expires
             apply_session_headers(call, invite)
+        self.transactions.create_client(invite)
+        self.transport.send(invite, remote_addr)
         self._calls[call_id] = call
 
         logger.info("Sent INVITE %s → %s (Call-ID: %s)", from_uri, to_uri, call_id)
