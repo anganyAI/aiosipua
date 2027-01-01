@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import Any
+
 MAX_HEADERS: int
 MAX_HEADER_BYTES: int
 MAX_BODY_BYTES: int
@@ -50,3 +53,12 @@ def negotiate_sdp(
     audio: _Audio | None,
     video: _Video | None,
 ) -> tuple[_Sdp, int | None, int | None]: ...
+def digest(
+    user: tuple[str, str],
+    challenge: tuple[str, _Pairs],
+    request: tuple[str, str],
+    nonce_count: int,
+    cnonce: str | None,
+    hasher: Callable[..., Any],
+    random: Callable[[int], bytes],
+) -> _Pairs | None: ...

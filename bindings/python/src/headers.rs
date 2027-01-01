@@ -86,6 +86,7 @@ fn bracket(host: &str) -> String {
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(digest, m)?)?;
     m.add_function(wrap_pyfunction!(parse_params, m)?)?;
     m.add_function(wrap_pyfunction!(parse_uri, m)?)?;
     m.add_function(wrap_pyfunction!(stringify_uri, m)?)?;
@@ -99,4 +100,46 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pretty, m)?)?;
     m.add_function(wrap_pyfunction!(bracket, m)?)?;
     Ok(())
+}
+
+#[pyfunction]
+fn digest(
+    user: (&str, &str),
+    challenge: (String, Pairs),
+    request: (&str, &str),
+    nonce_count: u64,
+    cnonce: Option<String>,
+    hasher: &Bound<'_, PyAny>,
+    random: &Bound<'_, PyAny>,
+) -> PyResult<Option<Pairs>> {
+    use aiosipua::auth::{Algorithm, Digest};
+    let digest = Digest {
+        username: user.0,
+        password: user.1,
+        method: request.0,
+        uri: request.1,
+        nonce_count,
+    };
+    let challenge = Auth {
+        scheme: challenge.0,
+        params: challenge.1,
+    };
+    let auth = digest.credentials(
+        &challenge,
+        |kind, data| {
+            let name = match kind {
+                Algorithm::Md5 => "md5",
+                Algorithm::Sha256 => "sha256",
+            };
+            hasher
+                .call1((name, data))?
+                .call_method0("hexdigest")?
+                .extract::<String>()
+        },
+        || match cnonce {
+            Some(value) => Ok(value),
+            None => random.call1((8,))?.call_method0("hex")?.extract::<String>(),
+        },
+    )?;
+    Ok(auth.map(|a| a.params))
 }
