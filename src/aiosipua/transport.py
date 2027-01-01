@@ -104,7 +104,7 @@ class _UdpProtocol(asyncio.DatagramProtocol):
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         assert isinstance(transport, asyncio.DatagramTransport)
-        self._owner._udp_transport = transport  # noqa: SLF001
+        self._owner._bound(transport)  # noqa: SLF001
 
     def datagram_received(self, data: bytes, addr: tuple[str, int] | Any) -> None:
         # addr may be (host, port) or (host, port, flow, scope) for IPv6
@@ -123,14 +123,22 @@ class UdpSipTransport(SipTransport):
     """UDP SIP transport — each datagram is one complete SIP message."""
 
     _udp_transport: asyncio.DatagramTransport | None = field(default=None, init=False, repr=False)
+    _ephemeral_port: int | None = field(default=None, init=False, repr=False)
+
+    def _bound(self, transport: asyncio.DatagramTransport) -> None:
+        self._udp_transport = transport
+        # Via and Contact must use the assigned port even for the first inbound datagram.
+        if self.local_addr[1] == 0:
+            port = int(transport.get_extra_info("sockname")[1])
+            self._ephemeral_port = port
+            self.local_addr = (self.local_addr[0], port)
 
     async def start(self) -> None:
         loop = asyncio.get_running_loop()
-        transport, _ = await loop.create_datagram_endpoint(
+        await loop.create_datagram_endpoint(
             lambda: _UdpProtocol(self),
             local_addr=self.local_addr,
         )
-        self._udp_transport = transport
 
     def send(self, message: SipRequest | SipResponse, addr: tuple[str, int]) -> None:
         if self._udp_transport is None:
@@ -142,6 +150,9 @@ class UdpSipTransport(SipTransport):
         if self._udp_transport is not None:
             self._udp_transport.close()
             self._udp_transport = None
+            if self.local_addr[1] == self._ephemeral_port:
+                self.local_addr = (self.local_addr[0], 0)
+            self._ephemeral_port = None
 
 
 # --- TCP transport ---

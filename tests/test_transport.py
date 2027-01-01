@@ -102,6 +102,19 @@ class TestResponseDestination:
 
 
 class TestUdpLoopback:
+    async def test_advertises_the_bound_port_until_stopped(self) -> None:
+        transport = UdpSipTransport(local_addr=("127.0.0.1", 0))
+        for _ in range(2):
+            await transport.start()
+            try:
+                assert transport._udp_transport is not None
+                addr = transport._udp_transport.get_extra_info("sockname")
+                assert transport.local_addr == addr
+                assert transport.local_addr[1] != 0
+            finally:
+                await transport.stop()
+            assert transport.local_addr == ("127.0.0.1", 0)
+
     @pytest.mark.asyncio
     async def test_send_receive(self) -> None:
         received: list[tuple[SipRequest | SipResponse, tuple[str, int]]] = []

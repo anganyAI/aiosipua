@@ -24,6 +24,8 @@ This file was added during `0.7.1` and backfilled from the git tags and the
 - TCP framing closes the connection on invalid or conflicting body lengths.
 
 ### Fixed
+- UDP listeners bound to port zero expose the assigned port in `local_addr`
+  while running, so SIP requests can advertise a reachable port.
 - Apply the requested session timer to the first outbound INVITE before
   the transport serializes it.
 
