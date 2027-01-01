@@ -13,18 +13,20 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from . import _native
+
 if TYPE_CHECKING:
     from .message import SipMessage, SipRequest, SipResponse
 
 # RFC 3261 §17.1.1.1 base timers
-T1 = 0.5
-T2 = 4.0
-TIMER_H = 64 * T1  # give up waiting for ACK after 32 s (§13.3.1.4)
+T1 = _native.T1
+T2 = _native.T2
+TIMER_H = _native.TIMER_H  # give up waiting for ACK after 32 s (§13.3.1.4)
 
 # Lazy-expiry windows (seconds): linger covers Timers B/D/F/M-style cleanup;
 # PROCEEDING is kept much longer because ringing can legitimately last minutes
 LINGER = TIMER_H
-PROCEEDING_MAX = 300.0
+PROCEEDING_MAX = _native.PROCEEDING_MAX
 
 
 class TransactionState(enum.Enum):
@@ -59,15 +61,9 @@ class Transaction:
         - 200-299 → COMPLETED (for INVITE) / TERMINATED (for non-INVITE)
         - 300-699 → COMPLETED
         """
-        if 100 <= status_code <= 199:
-            self.state = TransactionState.PROCEEDING
-        elif 200 <= status_code <= 299:
-            if self.method == "INVITE":
-                self.state = TransactionState.COMPLETED
-            else:
-                self.state = TransactionState.TERMINATED
-        elif 300 <= status_code <= 699:
-            self.state = TransactionState.COMPLETED
+        state = _native.transaction_state(self.method, status_code)
+        if state is not None:
+            self.state = TransactionState(state)
         self.updated_at = time.monotonic()
 
     def terminate(self) -> None:
@@ -78,26 +74,12 @@ class Transaction:
 
 def _extract_branch(msg: SipMessage) -> str | None:
     """Extract the branch parameter from the topmost Via header."""
-    vias = msg.headers.get("via")
-    if not vias:
-        return None
-    # Parse the top Via to get the branch — use simple string search
-    # to avoid re-parsing overhead for every match
-    top = vias[0]
-    for part in top.split(";"):
-        part = part.strip()
-        if part.lower().startswith("branch="):
-            return part.split("=", 1)[1]
-    return None
+    return _native.branch(msg.headers.get_first("via") or "")
 
 
 def _extract_cseq_method(msg: SipMessage) -> str | None:
     """Extract the method from the CSeq header."""
-    raw = msg.headers.get_first("cseq")
-    if not raw:
-        return None
-    parts = raw.strip().split(None, 1)
-    return parts[1] if len(parts) >= 2 else None
+    return _native.cseq_method(msg.headers.get_first("cseq") or "")
 
 
 class TransactionLayer:
@@ -122,10 +104,12 @@ class TransactionLayer:
         self._proceeding_max = proceeding_max
 
     def _expired(self, txn: Transaction, now: float) -> bool:
-        age = now - txn.updated_at
-        if txn.state == TransactionState.PROCEEDING:
-            return age > self._proceeding_max
-        return age > self._linger
+        return _native.expired(
+            txn.state == TransactionState.PROCEEDING,
+            now - txn.updated_at,
+            self._linger,
+            self._proceeding_max,
+        )
 
     def _prune_expired(self) -> None:
         now = time.monotonic()

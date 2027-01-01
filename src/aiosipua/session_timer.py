@@ -24,6 +24,8 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from . import _native
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -43,28 +45,17 @@ def parse_session_expires(raw: str) -> tuple[int, str | None]:
 
     Returns ``(0, None)`` when the interval is unparseable.
     """
-    parts = [p.strip() for p in raw.split(";")]
-    try:
-        interval = int(parts[0])
-    except ValueError:
-        return 0, None
-    refresher: str | None = None
-    for param in parts[1:]:
-        if param.lower().startswith("refresher="):
-            refresher = param.split("=", 1)[1].strip().lower()
-    return interval, refresher
+    return _native.parse_session_expires(raw)
 
 
 def watchdog_delay(interval: float) -> float:
     """Non-refresher deadline before declaring the session dead (RFC 4028 §10)."""
-    return max(interval - min(32.0, interval / 3.0), 0.0)
+    return _native.watchdog_delay(interval)
 
 
 def peer_allows_update(allow_values: list[str]) -> bool:
     """Whether an Allow list permits UPDATE; an absent Allow is assumed permissive."""
-    if not allow_values:
-        return True
-    return "UPDATE" in (v.strip().upper() for v in allow_values)
+    return _native.peer_allows_update(allow_values)
 
 
 class SessionTimer:
