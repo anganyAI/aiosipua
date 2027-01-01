@@ -146,20 +146,23 @@ impl Address {
                 };
             }
         }
-        // An unbracketed tag belongs to the address rather than the URI.
-        let mut uri = SipUri::parse(s);
+        // Bare addr-spec shares semicolons with address parameters. Extract
+        // tags before the URI parser consumes the query as a header value.
+        let mut parts = s.split(';');
+        let mut uri = parts.next().unwrap_or_default().to_owned();
         let mut tags = Vec::new();
-        uri.params.retain(|(key, val)| {
-            if key == "tag" {
-                tags.push((key.clone(), val.clone()));
-                false
+        for part in parts {
+            let key = part.split_once('=').map_or(part, |(k, _)| k);
+            if key.trim().eq_ignore_ascii_case("tag") {
+                tags.extend(params(part));
             } else {
-                true
+                uri.push(';');
+                uri.push_str(part);
             }
-        });
+        }
         Self {
             display_name: None,
-            uri,
+            uri: SipUri::parse(&uri),
             params: tags,
         }
     }

@@ -171,6 +171,12 @@ class TestSipUri:
 
 
 class TestAddress:
+    def test_unbracketed_tag_after_uri_headers(self) -> None:
+        addr = parse_address("sip:a@[::1]?Subject=hello;tag=ab")
+        assert addr.tag == "ab"
+        assert addr.uri.headers == {"Subject": "hello"}
+        assert parse_address("<sip:a@[::1]?Subject=hello;tag=ab>").tag is None
+
     def test_name_addr(self) -> None:
         addr = parse_address('"Alice" <sip:alice@example.com>;tag=abc123')
         assert addr.display_name == "Alice"

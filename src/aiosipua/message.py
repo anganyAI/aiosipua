@@ -31,7 +31,7 @@ MAX_HEADERS = _native.MAX_HEADERS
 
 # Mandatory request headers (RFC 3261 §8.1.1); Max-Forwards excluded on
 # purpose — established UAs routinely omit it on in-dialog requests
-REQUIRED_REQUEST_HEADERS = ("via", "from", "to", "call-id", "cseq")
+REQUIRED_REQUEST_HEADERS = tuple(_native.REQUIRED)
 
 
 def missing_required_headers(request: SipRequest) -> list[str]:

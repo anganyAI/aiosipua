@@ -4,20 +4,43 @@ pub const MAX_HEADER_BYTES: usize = 64 * 1024;
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const REQUIRED: [&str; 5] = ["via", "from", "to", "call-id", "cseq"];
 
+pub const COMPACT: [(&str, &str); 10] = [
+    ("i", "call-id"),
+    ("m", "contact"),
+    ("e", "content-encoding"),
+    ("l", "content-length"),
+    ("c", "content-type"),
+    ("f", "from"),
+    ("s", "subject"),
+    ("k", "supported"),
+    ("t", "to"),
+    ("v", "via"),
+];
+pub const MULTI: [&str; 14] = [
+    "via",
+    "contact",
+    "route",
+    "record-route",
+    "path",
+    "allow",
+    "supported",
+    "require",
+    "proxy-require",
+    "unsupported",
+    "accept",
+    "accept-encoding",
+    "accept-language",
+    "warning",
+];
+
 pub fn expand(name: &str) -> &str {
-    match name.to_ascii_lowercase().as_str() {
-        "i" => "call-id",
-        "m" => "contact",
-        "e" => "content-encoding",
-        "l" => "content-length",
-        "c" => "content-type",
-        "f" => "from",
-        "s" => "subject",
-        "k" => "supported",
-        "t" => "to",
-        "v" => "via",
-        _ => name,
+    if name.len() != 1 {
+        return name;
     }
+    COMPACT
+        .iter()
+        .find(|(short, _)| short.eq_ignore_ascii_case(name))
+        .map_or(name, |(_, long)| *long)
 }
 pub fn pretty(name: &str) -> String {
     match name.to_ascii_lowercase().as_str() {
@@ -39,23 +62,7 @@ pub fn pretty(name: &str) -> String {
 }
 
 fn multi(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "via"
-            | "contact"
-            | "route"
-            | "record-route"
-            | "path"
-            | "allow"
-            | "supported"
-            | "require"
-            | "proxy-require"
-            | "unsupported"
-            | "accept"
-            | "accept-encoding"
-            | "accept-language"
-            | "warning"
-    )
+    MULTI.iter().any(|key| key.eq_ignore_ascii_case(name))
 }
 
 /// Split list-valued headers outside display names and angle-bracket URIs.

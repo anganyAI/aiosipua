@@ -10,6 +10,23 @@ This file was added during `0.7.1` and backfilled from the git tags and the
 
 ## [Unreleased]
 
+### Added
+- A transport-independent Rust crate with SIP message and header codecs,
+  SDP negotiation, transaction and dialog state, registration, Digest,
+  session timers and call control.
+- UDP interoperability tests for Python calling Rust and Rust calling
+  Python, including a reliable provisional response, PRACK, ACK and BYE.
+
+### Changed
+- The existing Python API now uses a native PyO3 extension built with
+  maturin. Python 3.11+ remains supported. Installing from source requires
+  Rust and Cargo. The asyncio event loop still owns transports and tasks.
+- TCP framing closes the connection on invalid or conflicting body lengths.
+
+### Fixed
+- Apply the requested session timer to the first outbound INVITE before
+  the transport serializes it.
+
 ## [0.7.1] - 2026-07-30
 
 ### Added

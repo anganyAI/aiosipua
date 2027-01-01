@@ -13,18 +13,7 @@ if TYPE_CHECKING:
 
 # --- Compact header expansion (RFC 3261 §7.3.3) ---
 
-COMPACT_HEADERS: dict[str, str] = {
-    "i": "call-id",
-    "m": "contact",
-    "e": "content-encoding",
-    "l": "content-length",
-    "c": "content-type",
-    "f": "from",
-    "s": "subject",
-    "k": "supported",
-    "t": "to",
-    "v": "via",
-}
+COMPACT_HEADERS = dict(_native.COMPACT)
 
 
 def expand_compact_header(name: str) -> str:
@@ -42,24 +31,7 @@ def prettify_header_name(name: str) -> str:
 
 # --- Multi-instance headers ---
 
-MULTI_INSTANCE_HEADERS: frozenset[str] = frozenset(
-    {
-        "via",
-        "contact",
-        "route",
-        "record-route",
-        "path",
-        "allow",
-        "supported",
-        "require",
-        "proxy-require",
-        "unsupported",
-        "accept",
-        "accept-encoding",
-        "accept-language",
-        "warning",
-    }
-)
+MULTI_INSTANCE_HEADERS = frozenset(_native.MULTI)
 
 
 # --- Case-insensitive header dict ---

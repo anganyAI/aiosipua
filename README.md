@@ -58,6 +58,37 @@ pip install aiosipua
 pip install aiosipua[rtp]
 ```
 
+## Using the Rust crate
+
+The workspace package `aiosipua` in `crates/aiosipua` is usable without
+Python. The example in [loopback.rs](crates/aiosipua/examples/loopback.rs)
+shows both sides of an audio call using only the Rust standard library.
+
+- Parse incoming datagrams with `wire::Message::parse`. For a TCP stream
+  use `wire::stream_length` on the header block before reading the body.
+- Use `call::IncomingCall` or `call::OutgoingCall` for a single INVITE
+  dialog. Supply your own unpredictable tags, Call-ID and Via branches.
+  The fixed identifiers in the loopback peer are for tests only.
+- Use `sdp::Session::negotiate` to answer an audio, video or combined offer.
+  Media sockets and RTP belong to the application.
+- Route by Call-ID, check transactions, schedule retransmissions and
+  dispatch callbacks in your runtime. Handle auth challenges with
+  `auth::Digest` and an established digest library. The host provides
+  hashing and a random client nonce.
+
+### Python integration
+
+The PyO3 extension runs in the interpreter process. The Python layer
+retains the mutable dataclasses, UDP and TCP transports, asyncio scheduling,
+call and registration callbacks, and the optional aiortp session adapters.
+It uses Python's `hashlib` for SIP Digest. There is no separate SIP service.
+Rebuild the extension after editing Rust sources. Source installations
+require Cargo, including when installing from an archive.
+
+Run `make rust-check` for the crate and extension, `make interop` for
+two independent UDP endpoints and `make test` for the full Python suite.
+Only the interoperability tests start a separate Rust peer.
+
 ## Examples
 
 ### Parse a SIP message

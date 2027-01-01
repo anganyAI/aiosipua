@@ -1,6 +1,9 @@
 from collections.abc import Callable, Iterator
 from typing import Any
 
+COMPACT: list[tuple[str, str]]
+MULTI: list[str]
+REQUIRED: list[str]
 MAX_HEADERS: int
 MAX_HEADER_BYTES: int
 MAX_BODY_BYTES: int

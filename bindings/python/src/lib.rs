@@ -50,6 +50,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_message, m)?)?;
     m.add_function(wrap_pyfunction!(encode_message, m)?)?;
     m.add_function(wrap_pyfunction!(stream_length, m)?)?;
+    m.add("COMPACT", wire::COMPACT.to_vec())?;
+    m.add("MULTI", wire::MULTI.to_vec())?;
+    m.add("REQUIRED", wire::REQUIRED.to_vec())?;
     m.add("MAX_HEADERS", wire::MAX_HEADERS)?;
     m.add("MAX_HEADER_BYTES", wire::MAX_HEADER_BYTES)?;
     m.add("MAX_BODY_BYTES", wire::MAX_BODY_BYTES)?;
